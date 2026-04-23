@@ -665,6 +665,7 @@ pub fn init(
             .term = config.term,
             .rt_pre_exec_info = .init(config),
             .rt_post_fork_info = .init(config),
+            .bypass_login_wrapper = config.@"command-bypass-login-wrapper",
         });
         errdefer io_exec.deinit();
 

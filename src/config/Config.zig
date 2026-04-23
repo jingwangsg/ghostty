@@ -1356,6 +1356,16 @@ input: RepeatableReadableIO = .{},
 /// This is primarily useful for scripts or debugging.
 @"wait-after-command": bool = false,
 
+/// If true, skips the macOS `login(1)` wrapper that Ghostty normally uses
+/// for login-shell semantics (PAM env, hushlogin handling, etc.). Intended
+/// for embedding contexts where the configured `command` is a dumb stdio
+/// forwarder (such as cmux's `local-attach` helper) that has no need for
+/// login-shell behavior, and where the motd "Last login" banner is a
+/// visible regression against a previous in-process shell spawn.
+///
+/// Has no effect on non-Darwin platforms.
+@"command-bypass-login-wrapper": bool = false,
+
 /// The number of milliseconds of runtime below which we consider a process exit
 /// to be abnormal. This is used to show an error message when the process exits
 /// too quickly.

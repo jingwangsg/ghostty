@@ -458,6 +458,11 @@ pub const Surface = struct {
         /// Wait after the command exits
         wait_after_command: bool = false,
 
+        /// When true, skips the macOS `login(1)` wrapper for the configured
+        /// command. See the `command-bypass-login-wrapper` config option for
+        /// details. No effect on non-Darwin platforms.
+        command_bypass_login_wrapper: bool = false,
+
         /// Context for the new surface
         context: apprt.surface.NewSurfaceContext = .window,
     };
@@ -571,6 +576,11 @@ pub const Surface = struct {
         // Wait after command
         if (opts.wait_after_command) {
             config.@"wait-after-command" = true;
+        }
+
+        // Bypass the macOS login(1) wrapper for the configured command.
+        if (opts.command_bypass_login_wrapper) {
+            config.@"command-bypass-login-wrapper" = true;
         }
 
         // Initialize our surface right away. We're given a view that is

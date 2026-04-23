@@ -570,6 +570,12 @@ pub const Config = struct {
 
     rt_pre_exec_info: Command.RtPreExecInfo,
     rt_post_fork_info: Command.RtPostForkInfo,
+
+    /// When true, skips the macOS `login(1)` wrapper around the configured
+    /// command. Used by embedders that spawn a dumb stdio forwarder in the
+    /// subprocess (no need for login-shell semantics) and want to avoid the
+    /// "Last login" motd banner login(1) prints when `.hushlogin` is absent.
+    bypass_login_wrapper: bool = false,
 };
 
 const Subprocess = struct {
@@ -819,6 +825,7 @@ const Subprocess = struct {
             alloc,
             shell_command,
             internal_os.passwd,
+            cfg.bypass_login_wrapper,
         ) catch |err| switch (err) {
             // If we fail to allocate space for the command we want to
             // execute, we'd still like to try to run something so
@@ -1421,11 +1428,15 @@ fn execCommand(
     alloc: Allocator,
     command: configpkg.Command,
     comptime passwdpkg: type,
+    bypass_login: bool,
 ) (Allocator.Error || error{SystemError})![]const [:0]const u8 {
     // If we're on macOS, we have to use `login(1)` to get all of
     // the proper environment variables set, a login shell, and proper
-    // hushlogin behavior.
+    // hushlogin behavior. Callers that spawn a non-interactive-shell
+    // command (e.g. a stdio forwarder) can opt out via bypass_login to
+    // skip the wrapper and its motd banner entirely.
     if (comptime builtin.target.os.tag.isDarwin()) darwin: {
+        if (bypass_login) break :darwin;
         const passwd = passwdpkg.get(alloc) catch |err| {
             log.warn("failed to read passwd, not using a login shell err={}", .{err});
             break :darwin;
@@ -1610,7 +1621,7 @@ test "execCommand darwin: shell command" {
                 .name = "testuser",
             };
         }
-    });
+    }, false);
 
     try testing.expectEqual(8, result.len);
     try testing.expectEqualStrings(result[0], "/usr/bin/login");
@@ -1621,6 +1632,52 @@ test "execCommand darwin: shell command" {
     try testing.expectEqualStrings(result[5], "--norc");
     try testing.expectEqualStrings(result[6], "-c");
     try testing.expectEqualStrings(result[7], "exec -l foo bar baz");
+}
+
+test "execCommand darwin: shell command, bypass login wrapper" {
+    if (comptime !builtin.os.tag.isDarwin()) return error.SkipZigTest;
+
+    const testing = std.testing;
+    var arena = ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const result = try execCommand(alloc, .{ .shell = "foo bar baz" }, struct {
+        fn get(_: Allocator) !PasswdEntry {
+            return .{
+                .name = "testuser",
+            };
+        }
+    }, true);
+
+    try testing.expectEqual(3, result.len);
+    try testing.expectEqualStrings(result[0], "/bin/sh");
+    try testing.expectEqualStrings(result[1], "-c");
+    try testing.expectEqualStrings(result[2], "foo bar baz");
+}
+
+test "execCommand darwin: direct command, bypass login wrapper" {
+    if (comptime !builtin.os.tag.isDarwin()) return error.SkipZigTest;
+
+    const testing = std.testing;
+    var arena = ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const result = try execCommand(alloc, .{ .direct = &.{
+        "foo",
+        "bar baz",
+    } }, struct {
+        fn get(_: Allocator) !PasswdEntry {
+            return .{
+                .name = "testuser",
+            };
+        }
+    }, true);
+
+    try testing.expectEqual(2, result.len);
+    try testing.expectEqualStrings(result[0], "foo");
+    try testing.expectEqualStrings(result[1], "bar baz");
 }
 
 test "execCommand darwin: direct command" {
@@ -1640,7 +1697,7 @@ test "execCommand darwin: direct command" {
                 .name = "testuser",
             };
         }
-    });
+    }, false);
 
     try testing.expectEqual(5, result.len);
     try testing.expectEqualStrings(result[0], "/usr/bin/login");
@@ -1668,6 +1725,7 @@ test "execCommand: shell command, empty passwd" {
                 return .{};
             }
         },
+        false,
     );
 
     try testing.expectEqual(3, result.len);
@@ -1694,6 +1752,7 @@ test "execCommand: shell command, error passwd" {
                 return error.Fail;
             }
         },
+        false,
     );
 
     try testing.expectEqual(3, result.len);
@@ -1721,7 +1780,7 @@ test "execCommand: direct command, error passwd" {
             // login command and falls back to POSIX behavior.
             return error.Fail;
         }
-    });
+    }, false);
 
     try testing.expectEqual(2, result.len);
     try testing.expectEqualStrings(result[0], "foo");
@@ -1751,7 +1810,7 @@ test "execCommand: direct command, config freed" {
             // login command and falls back to POSIX behavior.
             return error.Fail;
         }
-    });
+    }, false);
 
     command_arena.deinit();
 
